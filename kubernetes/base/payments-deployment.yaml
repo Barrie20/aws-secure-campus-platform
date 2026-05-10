@@ -24,17 +24,17 @@ spec:
         fsGroup: 1000
       containers:
         - name: payments-service
-          image: ACCOUNT_ID.dkr.ecr.us-west-2.amazonaws.com/campus/payments-service:latest
+          image: 567989778662.dkr.ecr.us-west-2.amazonaws.com/campus/payments-service:latest
           ports:
             - containerPort: 8001
               protocol: TCP
           env:
             - name: DB_SECRET_ARN
-              value: "arn:aws:secretsmanager:us-west-2:ACCOUNT_ID:secret:campus-platform/dev/db-credentials"
+              value: "arn:aws:secretsmanager:us-west-2:567989778662:secret:campus-platform/dev/db-credentials"
             - name: ENVIRONMENT
               value: "dev"
             - name: PAYMENT_SNS_TOPIC
-              value: "arn:aws:sns:us-west-2:ACCOUNT_ID:campus-platform-payment-notifications"
+              value: "arn:aws:sns:us-west-2:567989778662:campus-platform-payment-notifications"
           resources:
             requests:
               memory: "128Mi"
@@ -87,4 +87,4 @@ metadata:
   name: payments-service
   namespace: campus
   annotations:
-    eks.amazonaws.com/role-arn: "arn:aws:iam::ACCOUNT_ID:role/campus-platform-dev-payments-service"
+    eks.amazonaws.com/role-arn: "arn:aws:iam::567989778662:role/campus-platform-dev-payments-service"

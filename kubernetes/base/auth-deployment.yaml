@@ -24,15 +24,15 @@ spec:
         fsGroup: 1000
       containers:
         - name: auth-service
-          image: ACCOUNT_ID.dkr.ecr.us-west-2.amazonaws.com/campus/auth-service:latest
+          image: 567989778662.dkr.ecr.us-west-2.amazonaws.com/campus/auth-service:latest
           ports:
             - containerPort: 8002
               protocol: TCP
           env:
             - name: DB_SECRET_ARN
-              value: "arn:aws:secretsmanager:us-west-2:ACCOUNT_ID:secret:campus-platform/dev/db-credentials"
+              value: "arn:aws:secretsmanager:us-west-2:567989778662:secret:campus-platform/dev/db-credentials"
             - name: JWT_SECRET_ARN
-              value: "arn:aws:secretsmanager:us-west-2:ACCOUNT_ID:secret:campus-platform/dev/jwt-secret"
+              value: "arn:aws:secretsmanager:us-west-2:567989778662:secret:campus-platform/dev/jwt-secret"
             - name: ENVIRONMENT
               value: "dev"
             - name: TOKEN_EXPIRY_MINUTES
@@ -93,4 +93,4 @@ metadata:
   name: auth-service
   namespace: campus
   annotations:
-    eks.amazonaws.com/role-arn: "arn:aws:iam::ACCOUNT_ID:role/campus-platform-dev-auth-service"
+    eks.amazonaws.com/role-arn: "arn:aws:iam::567989778662:role/campus-platform-dev-auth-service"

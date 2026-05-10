@@ -21,7 +21,7 @@ resource "aws_iam_role" "grades_service" {
     Statement = [{
       Effect = "Allow"
       Principal = {
-        Federated = "arn:aws:iam::ACCOUNT_ID:oidc-provider/oidc.eks.us-west-2.amazonaws.com"
+        Federated = "arn:aws:iam::567989778662:oidc-provider/oidc.eks.us-west-2.amazonaws.com"
       }
       Action = "sts:AssumeRoleWithWebIdentity"
       Condition = {
@@ -69,7 +69,7 @@ resource "aws_iam_role" "payments_service" {
     Statement = [{
       Effect = "Allow"
       Principal = {
-        Federated = "arn:aws:iam::ACCOUNT_ID:oidc-provider/oidc.eks.us-west-2.amazonaws.com"
+        Federated = "arn:aws:iam::567989778662:oidc-provider/oidc.eks.us-west-2.amazonaws.com"
       }
       Action = "sts:AssumeRoleWithWebIdentity"
       Condition = {
@@ -124,7 +124,7 @@ resource "aws_iam_role" "audit_service" {
     Statement = [{
       Effect = "Allow"
       Principal = {
-        Federated = "arn:aws:iam::ACCOUNT_ID:oidc-provider/oidc.eks.us-west-2.amazonaws.com"
+        Federated = "arn:aws:iam::567989778662:oidc-provider/oidc.eks.us-west-2.amazonaws.com"
       }
       Action = "sts:AssumeRoleWithWebIdentity"
       Condition = {
