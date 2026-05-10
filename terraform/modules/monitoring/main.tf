@@ -1,0 +1,188 @@
+variable "project_name" {
+  type = string
+}
+
+variable "environment" {
+  type = string
+}
+
+variable "eks_cluster_name" {
+  type = string
+}
+
+# CloudWatch Log Groups for each service
+resource "aws_cloudwatch_log_group" "services" {
+  for_each = toset(["grades-service", "payments-service", "auth-service", "audit-service"])
+
+  name              = "/campus/${var.environment}/${each.key}"
+  retention_in_days = var.environment == "prod" ? 90 : 14
+
+  tags = {
+    Service     = each.key
+    Environment = var.environment
+  }
+}
+
+# CloudWatch Alarms
+
+# Unauthorized access alarm
+resource "aws_cloudwatch_metric_alarm" "unauthorized_access" {
+  alarm_name          = "${var.project_name}-${var.environment}-unauthorized-access"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 2
+  metric_name         = "4XXError"
+  namespace           = "AWS/ApplicationELB"
+  period              = 60
+  statistic           = "Sum"
+  threshold           = 50
+  alarm_description   = "High rate of 403 responses - possible unauthorized access attempt"
+
+  alarm_actions = [aws_sns_topic.alerts.arn]
+  ok_actions    = [aws_sns_topic.alerts.arn]
+
+  tags = {
+    Name = "unauthorized-access-alarm"
+  }
+}
+
+# RDS CPU alarm
+resource "aws_cloudwatch_metric_alarm" "rds_cpu" {
+  alarm_name          = "${var.project_name}-${var.environment}-rds-cpu-high"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 3
+  metric_name         = "CPUUtilization"
+  namespace           = "AWS/RDS"
+  period              = 60
+  statistic           = "Average"
+  threshold           = 80
+  alarm_description   = "RDS CPU utilization above 80% for 3 minutes"
+
+  dimensions = {
+    DBInstanceIdentifier = "${var.project_name}-${var.environment}-postgres"
+  }
+
+  alarm_actions = [aws_sns_topic.alerts.arn]
+}
+
+# RDS free storage alarm
+resource "aws_cloudwatch_metric_alarm" "rds_storage" {
+  alarm_name          = "${var.project_name}-${var.environment}-rds-storage-low"
+  comparison_operator = "LessThanThreshold"
+  evaluation_periods  = 1
+  metric_name         = "FreeStorageSpace"
+  namespace           = "AWS/RDS"
+  period              = 300
+  statistic           = "Average"
+  threshold           = 5000000000 # 5GB
+  alarm_description   = "RDS free storage below 5GB"
+
+  dimensions = {
+    DBInstanceIdentifier = "${var.project_name}-${var.environment}-postgres"
+  }
+
+  alarm_actions = [aws_sns_topic.alerts.arn]
+}
+
+# EKS node not ready alarm
+resource "aws_cloudwatch_metric_alarm" "eks_node_not_ready" {
+  alarm_name          = "${var.project_name}-${var.environment}-eks-node-not-ready"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 2
+  metric_name         = "cluster_failed_node_count"
+  namespace           = "ContainerInsights"
+  period              = 60
+  statistic           = "Maximum"
+  threshold           = 0
+  alarm_description   = "EKS cluster has failed nodes"
+
+  dimensions = {
+    ClusterName = var.eks_cluster_name
+  }
+
+  alarm_actions = [aws_sns_topic.alerts.arn]
+}
+
+# SNS Topic for alerts
+resource "aws_sns_topic" "alerts" {
+  name = "${var.project_name}-${var.environment}-alerts"
+
+  tags = {
+    Name = "${var.project_name}-alerts"
+  }
+}
+
+resource "aws_sns_topic_subscription" "email" {
+  topic_arn = aws_sns_topic.alerts.arn
+  protocol  = "email"
+  endpoint  = "alpha.barrie@campus.edu" # Replace with actual email
+}
+
+# GuardDuty for threat detection
+resource "aws_guardduty_detector" "main" {
+  enable = true
+
+  datasources {
+    kubernetes {
+      audit_logs {
+        enable = true
+      }
+    }
+    s3_logs {
+      enable = true
+    }
+  }
+
+  tags = {
+    Name = "${var.project_name}-${var.environment}-guardduty"
+  }
+}
+
+# CloudTrail for API audit logging
+resource "aws_cloudtrail" "main" {
+  name                          = "${var.project_name}-${var.environment}-trail"
+  s3_bucket_name                = aws_s3_bucket.cloudtrail.id
+  include_global_service_events = true
+  is_multi_region_trail         = true
+  enable_log_file_validation    = true
+
+  event_selector {
+    read_write_type           = "All"
+    include_management_events = true
+  }
+
+  tags = {
+    Name = "${var.project_name}-cloudtrail"
+  }
+}
+
+resource "aws_s3_bucket" "cloudtrail" {
+  bucket = "${var.project_name}-${var.environment}-cloudtrail-logs"
+
+  tags = {
+    Name = "${var.project_name}-cloudtrail-bucket"
+  }
+}
+
+resource "aws_s3_bucket_versioning" "cloudtrail" {
+  bucket = aws_s3_bucket.cloudtrail.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "cloudtrail" {
+  bucket = aws_s3_bucket.cloudtrail.id
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "aws:kms"
+    }
+  }
+}
+
+output "sns_topic_arn" {
+  value = aws_sns_topic.alerts.arn
+}
+
+output "guardduty_detector_id" {
+  value = aws_guardduty_detector.main.id
+}

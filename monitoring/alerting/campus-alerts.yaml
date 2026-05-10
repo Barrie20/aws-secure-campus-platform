@@ -1,0 +1,113 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: campus-alert-rules
+  namespace: monitoring
+data:
+  campus-alerts.yml: |
+    groups:
+      - name: campus-platform-alerts
+        rules:
+          # High error rate on any service
+          - alert: HighErrorRate
+            expr: |
+              sum(rate(http_requests_total{namespace="campus",status=~"5.."}[5m])) by (service)
+              /
+              sum(rate(http_requests_total{namespace="campus"}[5m])) by (service)
+              > 0.05
+            for: 2m
+            labels:
+              severity: critical
+              team: campus-sre
+            annotations:
+              summary: "High error rate on {{ $labels.service }}"
+              description: "{{ $labels.service }} has >5% error rate for 2 minutes"
+              runbook: "docs/runbooks/high-error-rate.md"
+
+          # Service down
+          - alert: ServiceDown
+            expr: up{namespace="campus"} == 0
+            for: 1m
+            labels:
+              severity: critical
+              team: campus-sre
+            annotations:
+              summary: "{{ $labels.job }} is down"
+              description: "Service {{ $labels.job }} has been down for 1 minute"
+
+          # High latency on grades service
+          - alert: GradesServiceHighLatency
+            expr: |
+              histogram_quantile(0.95, rate(http_request_duration_seconds_bucket{service="grades-service"}[5m])) > 2
+            for: 3m
+            labels:
+              severity: warning
+              team: campus-sre
+            annotations:
+              summary: "Grades service P95 latency > 2s"
+              description: "Students are experiencing slow grade lookups"
+
+          # Too many failed login attempts (brute force detection)
+          - alert: BruteForceDetected
+            expr: |
+              sum(rate(login_attempts_total{status="failed"}[5m])) > 10
+            for: 1m
+            labels:
+              severity: critical
+              team: campus-security
+            annotations:
+              summary: "Possible brute force attack detected"
+              description: "More than 10 failed login attempts per second"
+              runbook: "docs/runbooks/brute-force-response.md"
+
+          # Database connection pool exhaustion
+          - alert: DBConnectionPoolExhausted
+            expr: |
+              pg_stat_activity_count{datname="campus_db"} > 80
+            for: 2m
+            labels:
+              severity: warning
+              team: campus-sre
+            annotations:
+              summary: "Database connection pool near capacity"
+              description: "campus_db has {{ $value }} active connections (limit: 100)"
+
+          # Pod restart loop
+          - alert: PodCrashLooping
+            expr: |
+              rate(kube_pod_container_status_restarts_total{namespace="campus"}[15m]) > 0
+            for: 5m
+            labels:
+              severity: warning
+              team: campus-sre
+            annotations:
+              summary: "Pod {{ $labels.pod }} is crash looping"
+              description: "Pod has restarted multiple times in 15 minutes"
+
+          # Unauthorized access attempts
+          - alert: UnauthorizedAccessSpike
+            expr: |
+              sum(rate(http_requests_total{namespace="campus",status="403"}[5m])) > 5
+            for: 2m
+            labels:
+              severity: critical
+              team: campus-security
+            annotations:
+              summary: "Spike in unauthorized access attempts"
+              description: "More than 5 forbidden requests per second detected"
+              runbook: "docs/runbooks/unauthorized-access.md"
+
+          # Memory usage high
+          - alert: HighMemoryUsage
+            expr: |
+              container_memory_usage_bytes{namespace="campus"}
+              /
+              container_spec_memory_limit_bytes{namespace="campus"}
+              > 0.85
+            for: 5m
+            labels:
+              severity: warning
+              team: campus-sre
+            annotations:
+              summary: "{{ $labels.container }} memory usage > 85%"
+              description: "Container approaching memory limit, may OOM"

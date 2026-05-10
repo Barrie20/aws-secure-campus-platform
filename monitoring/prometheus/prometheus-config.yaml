@@ -1,0 +1,73 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+  namespace: monitoring
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s
+
+    alerting:
+      alertmanagers:
+        - static_configs:
+            - targets:
+                - alertmanager:9093
+
+    rule_files:
+      - /etc/prometheus/rules/*.yml
+
+    scrape_configs:
+      # Scrape campus services
+      - job_name: 'campus-grades-service'
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names:
+                - campus
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            regex: grades-service
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_ip]
+            target_label: __address__
+            replacement: '${1}:8000'
+
+      - job_name: 'campus-payments-service'
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names:
+                - campus
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            regex: payments-service
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_ip]
+            target_label: __address__
+            replacement: '${1}:8001'
+
+      - job_name: 'campus-auth-service'
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names:
+                - campus
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            regex: auth-service
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_ip]
+            target_label: __address__
+            replacement: '${1}:8002'
+
+      # Node metrics
+      - job_name: 'node-exporter'
+        kubernetes_sd_configs:
+          - role: node
+        relabel_configs:
+          - source_labels: [__address__]
+            regex: '(.+):10250'
+            replacement: '${1}:9100'
+            target_label: __address__

@@ -1,0 +1,90 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payments-service
+  namespace: campus
+  labels:
+    app: payments-service
+    tier: backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: payments-service
+  template:
+    metadata:
+      labels:
+        app: payments-service
+        tier: backend
+    spec:
+      serviceAccountName: payments-service
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: payments-service
+          image: ACCOUNT_ID.dkr.ecr.us-west-2.amazonaws.com/campus/payments-service:latest
+          ports:
+            - containerPort: 8001
+              protocol: TCP
+          env:
+            - name: DB_SECRET_ARN
+              value: "arn:aws:secretsmanager:us-west-2:ACCOUNT_ID:secret:campus-platform/dev/db-credentials"
+            - name: ENVIRONMENT
+              value: "dev"
+            - name: PAYMENT_SNS_TOPIC
+              value: "arn:aws:sns:us-west-2:ACCOUNT_ID:campus-platform-payment-notifications"
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "200m"
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8001
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 8001
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payments-service
+  namespace: campus
+spec:
+  selector:
+    app: payments-service
+  ports:
+    - port: 80
+      targetPort: 8001
+      protocol: TCP
+  type: ClusterIP
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: payments-service
+  namespace: campus
+  annotations:
+    eks.amazonaws.com/role-arn: "arn:aws:iam::ACCOUNT_ID:role/campus-platform-dev-payments-service"

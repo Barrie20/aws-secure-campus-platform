@@ -1,0 +1,96 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-service
+  namespace: campus
+  labels:
+    app: auth-service
+    tier: backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: auth-service
+  template:
+    metadata:
+      labels:
+        app: auth-service
+        tier: backend
+    spec:
+      serviceAccountName: auth-service
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: auth-service
+          image: ACCOUNT_ID.dkr.ecr.us-west-2.amazonaws.com/campus/auth-service:latest
+          ports:
+            - containerPort: 8002
+              protocol: TCP
+          env:
+            - name: DB_SECRET_ARN
+              value: "arn:aws:secretsmanager:us-west-2:ACCOUNT_ID:secret:campus-platform/dev/db-credentials"
+            - name: JWT_SECRET_ARN
+              value: "arn:aws:secretsmanager:us-west-2:ACCOUNT_ID:secret:campus-platform/dev/jwt-secret"
+            - name: ENVIRONMENT
+              value: "dev"
+            - name: TOKEN_EXPIRY_MINUTES
+              value: "30"
+            - name: MAX_LOGIN_ATTEMPTS
+              value: "5"
+            - name: LOCKOUT_DURATION_MINUTES
+              value: "15"
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "200m"
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8002
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 8002
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-service
+  namespace: campus
+spec:
+  selector:
+    app: auth-service
+  ports:
+    - port: 80
+      targetPort: 8002
+      protocol: TCP
+  type: ClusterIP
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: auth-service
+  namespace: campus
+  annotations:
+    eks.amazonaws.com/role-arn: "arn:aws:iam::ACCOUNT_ID:role/campus-platform-dev-auth-service"

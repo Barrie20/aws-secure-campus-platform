@@ -1,0 +1,69 @@
+# Custom Falco rules for campus platform runtime security
+
+# Detect unauthorized access to student grade data
+- rule: Unauthorized Grade Data Access
+  desc: Detect processes trying to read grade database files directly
+  condition: >
+    open_read and container and
+    (fd.name contains "grades" or fd.name contains "student_records") and
+    not proc.name in (grades-service, postgres)
+  output: >
+    Unauthorized access to grade data detected
+    (user=%user.name command=%proc.cmdline file=%fd.name container=%container.name)
+  priority: CRITICAL
+  tags: [campus, data-access, compliance]
+
+# Detect shell spawned in any campus container
+- rule: Shell Spawned in Campus Container
+  desc: A shell was spawned inside a campus platform container
+  condition: >
+    spawned_process and container and
+    container.image.repository contains "campus" and
+    proc.name in (bash, sh, dash, zsh)
+  output: >
+    Shell spawned in campus container
+    (user=%user.name shell=%proc.name container=%container.name image=%container.image.repository)
+  priority: WARNING
+  tags: [campus, shell, runtime-security]
+
+# Detect attempts to read secrets or credentials
+- rule: Credential File Access in Campus Pod
+  desc: Detect attempts to read credential files
+  condition: >
+    open_read and container and
+    container.image.repository contains "campus" and
+    (fd.name contains "password" or
+     fd.name contains "secret" or
+     fd.name contains ".env" or
+     fd.name contains "credentials")
+  output: >
+    Credential file access detected in campus pod
+    (user=%user.name file=%fd.name container=%container.name command=%proc.cmdline)
+  priority: CRITICAL
+  tags: [campus, credentials, security]
+
+# Detect network connections to unexpected destinations
+- rule: Unexpected Outbound Connection from Campus
+  desc: Campus services connecting to non-approved destinations
+  condition: >
+    outbound and container and
+    container.image.repository contains "campus" and
+    not (fd.sip in (rds_endpoints, elasticache_endpoints, sns_endpoints))
+  output: >
+    Unexpected outbound connection from campus service
+    (command=%proc.cmdline connection=%fd.name container=%container.name)
+  priority: WARNING
+  tags: [campus, network, exfiltration]
+
+# Detect privilege escalation attempts
+- rule: Privilege Escalation in Campus Namespace
+  desc: Detect setuid/setgid or capability changes
+  condition: >
+    spawned_process and container and
+    container.image.repository contains "campus" and
+    (proc.name in (sudo, su) or thread.cap_effective != thread.cap_inheritable)
+  output: >
+    Privilege escalation attempt in campus container
+    (user=%user.name command=%proc.cmdline container=%container.name)
+  priority: CRITICAL
+  tags: [campus, privilege-escalation, security]
