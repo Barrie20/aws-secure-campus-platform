@@ -10,6 +10,12 @@ variable "eks_cluster_name" {
   type = string
 }
 
+variable "alert_email" {
+  description = "Email address subscribed to the SNS alerts topic. Leave empty to skip the email subscription."
+  type        = string
+  default     = ""
+}
+
 # CloudWatch Log Groups for each service
 resource "aws_cloudwatch_log_group" "services" {
   for_each = toset(["grades-service", "payments-service", "auth-service", "audit-service"])
@@ -112,9 +118,10 @@ resource "aws_sns_topic" "alerts" {
 }
 
 resource "aws_sns_topic_subscription" "email" {
+  count     = var.alert_email != "" ? 1 : 0
   topic_arn = aws_sns_topic.alerts.arn
   protocol  = "email"
-  endpoint  = "alpha.barrie@campus.edu" # Replace with actual email
+  endpoint  = var.alert_email
 }
 
 # GuardDuty for threat detection
@@ -177,6 +184,43 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "cloudtrail" {
       sse_algorithm = "aws:kms"
     }
   }
+}
+
+resource "aws_s3_bucket_public_access_block" "cloudtrail" {
+  bucket                  = aws_s3_bucket.cloudtrail.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+# CloudTrail requires this bucket policy to be allowed to write logs
+data "aws_caller_identity" "current" {}
+
+resource "aws_s3_bucket_policy" "cloudtrail" {
+  bucket = aws_s3_bucket.cloudtrail.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "AWSCloudTrailAclCheck"
+        Effect    = "Allow"
+        Principal = { Service = "cloudtrail.amazonaws.com" }
+        Action    = "s3:GetBucketAcl"
+        Resource  = aws_s3_bucket.cloudtrail.arn
+      },
+      {
+        Sid       = "AWSCloudTrailWrite"
+        Effect    = "Allow"
+        Principal = { Service = "cloudtrail.amazonaws.com" }
+        Action    = "s3:PutObject"
+        Resource  = "${aws_s3_bucket.cloudtrail.arn}/AWSLogs/${data.aws_caller_identity.current.account_id}/*"
+        Condition = {
+          StringEquals = { "s3:x-amz-acl" = "bucket-owner-full-control" }
+        }
+      }
+    ]
+  })
 }
 
 output "sns_topic_arn" {

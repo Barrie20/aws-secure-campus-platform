@@ -68,6 +68,7 @@ services:
       - DB_USER=campus_admin
       - DB_PASSWORD=localdev123
       - LOG_LEVEL=DEBUG
+      - AUTH_SERVICE_URL=http://auth-service:8002
     depends_on:
       postgres:
         condition: service_healthy
@@ -86,6 +87,27 @@ services:
       - DB_NAME=campus_db
       - DB_USER=campus_admin
       - DB_PASSWORD=localdev123
+      - AUTH_SERVICE_URL=http://auth-service:8002
+    depends_on:
+      postgres:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+
+  # Audit Service - central audit trail for all other services
+  audit-service:
+    build: ./services/audit-service
+    ports:
+      - "8003:8003"
+    environment:
+      - ENVIRONMENT=dev
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=campus_db
+      - DB_USER=campus_admin
+      - DB_PASSWORD=localdev123
+      - AUTH_SERVICE_URL=http://auth-service:8002
+      - INTERNAL_SERVICE_TOKEN=localdev-internal-token
     depends_on:
       postgres:
         condition: service_healthy

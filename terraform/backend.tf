@@ -20,6 +20,14 @@ terraform {
       source  = "hashicorp/helm"
       version = "~> 2.12"
     }
+    tls = {
+      source  = "hashicorp/tls"
+      version = "~> 4.0"
+    }
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.6"
+    }
   }
 
   required_version = ">= 1.5.0"
