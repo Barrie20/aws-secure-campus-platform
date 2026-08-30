@@ -1,44 +1,61 @@
 """
 Grades Service - Campus Platform
 Handles student grade management with RBAC enforcement and audit logging.
+Auth is delegated to auth-service via an internal token-validation call.
 """
 
-import os
 import json
 import logging
-from datetime import datetime
+import os
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from typing import Optional
 
-import boto3
-from fastapi import FastAPI, Depends, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-from sqlalchemy import create_engine, Column, String, Float, DateTime, Integer
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker, Session
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import Column, DateTime, Float, Integer, String, func
+from sqlalchemy.orm import Session
+
+from app.auth_client import AuthServiceUnavailable, validate_token
+from app.database import Base, get_db_session, get_engine
 
 # Configure structured logging
 logging.basicConfig(
     level=getattr(logging, os.getenv("LOG_LEVEL", "INFO")),
-    format='{"timestamp":"%(asctime)s","level":"%(levelname)s","service":"grades-service","message":"%(message)s"}'
+    format='{"timestamp":"%(asctime)s","level":"%(levelname)s","service":"grades-service","message":"%(message)s"}',
 )
 logger = logging.getLogger(__name__)
+
+ALLOWED_ORIGINS = [
+    o.strip()
+    for o in os.getenv("ALLOWED_ORIGINS", "https://campus.example.com").split(",")
+    if o.strip()
+]
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if os.getenv("ENVIRONMENT", "dev") == "dev":
+        Base.metadata.create_all(bind=get_engine())
+    yield
+
 
 app = FastAPI(
     title="Campus Grades Service",
     description="Student grade management with RBAC",
-    version="1.0.0",
+    version="2.0.0",
     docs_url="/docs" if os.getenv("ENVIRONMENT") == "dev" else None,
+    redoc_url=None,
+    lifespan=lifespan,
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["https://campus.example.com"],
-    allow_methods=["GET", "POST", "PUT"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
-
-Base = declarative_base()
 
 
 class Grade(Base):
@@ -50,18 +67,45 @@ class Grade(Base):
     semester = Column(String(20), nullable=False)
     grade_value = Column(Float, nullable=False)
     letter_grade = Column(String(2), nullable=False)
+    credits = Column(Integer, nullable=False, default=3)
     professor_id = Column(String(50), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
-# Pydantic models
+# --- Pydantic models ---
+VALID_LETTER_GRADES = {
+    "A",
+    "A-",
+    "B+",
+    "B",
+    "B-",
+    "C+",
+    "C",
+    "C-",
+    "D+",
+    "D",
+    "D-",
+    "F",
+}
+
+
 class GradeCreate(BaseModel):
     student_id: str
     course_id: str
     semester: str
-    grade_value: float
+    grade_value: float = Field(ge=0.0, le=4.0)
     letter_grade: str
+    credits: int = Field(default=3, ge=1, le=6)
+
+    @field_validator("letter_grade")
+    @classmethod
+    def letter_grade_valid(cls, v: str) -> str:
+        if v not in VALID_LETTER_GRADES:
+            raise ValueError(
+                f"letter_grade must be one of {sorted(VALID_LETTER_GRADES)}"
+            )
+        return v
 
 
 class GradeResponse(BaseModel):
@@ -71,65 +115,53 @@ class GradeResponse(BaseModel):
     semester: str
     grade_value: float
     letter_grade: str
+    credits: int
     professor_id: str
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = {"from_attributes": True}
 
 
-# Database connection using Secrets Manager
-def get_db_credentials():
-    """Fetch database credentials from AWS Secrets Manager."""
-    secret_arn = os.getenv("DB_SECRET_ARN")
-    if not secret_arn:
-        # Local development fallback
-        return {
-            "host": "localhost",
-            "port": 5432,
-            "dbname": "campus_db",
-            "username": "campus_admin",
-            "password": "localdev123",
-        }
-
-    client = boto3.client("secretsmanager", region_name="us-west-2")
-    response = client.get_secret_value(SecretId=secret_arn)
-    return json.loads(response["SecretString"])
+class GPAResponse(BaseModel):
+    student_id: str
+    gpa: float
+    total_credits: int
+    course_count: int
 
 
-def get_db_session():
-    """Create database session."""
-    creds = get_db_credentials()
-    db_url = f"postgresql://{creds['username']}:{creds['password']}@{creds['host']}:{creds['port']}/{creds['dbname']}"
-    engine = create_engine(db_url, pool_size=5, max_overflow=10, pool_pre_ping=True)
-    SessionLocal = sessionmaker(bind=engine)
-    Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
-
-
-# Auth dependency - validates JWT and extracts user role
+# --- Auth dependency ---
 async def get_current_user(request: Request):
-    """Validate auth token and return user context."""
+    """Validate the bearer token against auth-service and return user context."""
     auth_header = request.headers.get("Authorization")
-    if not auth_header or not auth_header.startswith("Bearer "):
-        logger.warning(f"Unauthorized access attempt from {request.client.host}")
-        raise HTTPException(status_code=401, detail="Missing or invalid token")
+    client_ip = request.client.host if request.client else "unknown"
 
-    # In production, this validates JWT with auth-service
-    # For now, decode the token payload
-    token = auth_header.split(" ")[1]
-    # Token validation would happen here via auth-service call
-    return {"user_id": "extracted_from_token", "role": "professor"}
+    try:
+        result = validate_token(auth_header)
+    except AuthServiceUnavailable:
+        logger.error("auth-service unreachable while validating token")
+        raise HTTPException(
+            status_code=503, detail="Authentication service unavailable"
+        )
+
+    if not result.get("valid"):
+        logger.warning(f"Unauthorized access attempt from {client_ip}")
+        raise HTTPException(
+            status_code=result.get("status_code", 401),
+            detail=result.get("detail", "Unauthorized"),
+        )
+
+    return {
+        "user_id": result["user_id"],
+        "role": result["role"],
+        "email": result.get("email"),
+    }
 
 
 def log_audit_event(action: str, user_id: str, resource: str, details: str):
-    """Send audit event to CloudWatch and audit service."""
+    """Emit a structured audit log line, scraped by the ELK/CloudWatch pipeline
+    and forwarded to audit-service for durable storage."""
     audit_entry = {
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
         "action": action,
         "user_id": user_id,
         "resource": resource,
@@ -139,6 +171,22 @@ def log_audit_event(action: str, user_id: str, resource: str, details: str):
     logger.info(f"AUDIT: {json.dumps(audit_entry)}")
 
 
+GRADE_POINTS = {
+    "A": 4.0,
+    "A-": 3.7,
+    "B+": 3.3,
+    "B": 3.0,
+    "B-": 2.7,
+    "C+": 2.3,
+    "C": 2.0,
+    "C-": 1.7,
+    "D+": 1.3,
+    "D": 1.0,
+    "D-": 0.7,
+    "F": 0.0,
+}
+
+
 # Health check endpoints
 @app.get("/health")
 async def health():
@@ -146,12 +194,11 @@ async def health():
 
 
 @app.get("/ready")
-async def ready():
-    # Check DB connectivity
+async def ready(db: Session = Depends(get_db_session)):
     try:
-        creds = get_db_credentials()
+        db.execute(func.now())
         return {"status": "ready", "database": "connected"}
-    except Exception as e:
+    except Exception:
         raise HTTPException(status_code=503, detail="Database not ready")
 
 
@@ -164,7 +211,6 @@ async def get_student_grades(
     db: Session = Depends(get_db_session),
 ):
     """Get grades for a student. Students can only see their own grades."""
-    # RBAC check
     if user["role"] == "student" and user["user_id"] != student_id:
         log_audit_event(
             "UNAUTHORIZED_ACCESS_ATTEMPT",
@@ -178,9 +224,44 @@ async def get_student_grades(
     if semester:
         query = query.filter(Grade.semester == semester)
 
-    grades = query.all()
-    log_audit_event("READ", user["user_id"], f"grades/{student_id}", f"Retrieved {len(grades)} grades")
+    grades = query.order_by(Grade.created_at.desc()).all()
+    log_audit_event(
+        "READ",
+        user["user_id"],
+        f"grades/{student_id}",
+        f"Retrieved {len(grades)} grades",
+    )
     return grades
+
+
+@app.get("/api/v1/grades/{student_id}/gpa", response_model=GPAResponse)
+async def get_student_gpa(
+    student_id: str,
+    user=Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    """Calculate a student's cumulative credit-weighted GPA."""
+    if user["role"] == "student" and user["user_id"] != student_id:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    grades = db.query(Grade).filter(Grade.student_id == student_id).all()
+    if not grades:
+        return GPAResponse(
+            student_id=student_id, gpa=0.0, total_credits=0, course_count=0
+        )
+
+    total_points = sum(
+        GRADE_POINTS.get(g.letter_grade, g.grade_value) * g.credits for g in grades
+    )
+    total_credits = sum(g.credits for g in grades)
+    gpa = round(total_points / total_credits, 2) if total_credits else 0.0
+
+    return GPAResponse(
+        student_id=student_id,
+        gpa=gpa,
+        total_credits=total_credits,
+        course_count=len(grades),
+    )
 
 
 @app.post("/api/v1/grades", response_model=GradeResponse, status_code=201)
@@ -190,14 +271,16 @@ async def create_grade(
     db: Session = Depends(get_db_session),
 ):
     """Create a new grade entry. Only professors and admins can create grades."""
-    if user["role"] not in ["professor", "admin"]:
+    if user["role"] not in ("professor", "admin"):
         log_audit_event(
             "UNAUTHORIZED_WRITE_ATTEMPT",
             user["user_id"],
             "grades",
             f"Role {user['role']} tried to create grade",
         )
-        raise HTTPException(status_code=403, detail="Only professors and admins can assign grades")
+        raise HTTPException(
+            status_code=403, detail="Only professors and admins can assign grades"
+        )
 
     new_grade = Grade(
         student_id=grade_data.student_id,
@@ -205,6 +288,7 @@ async def create_grade(
         semester=grade_data.semester,
         grade_value=grade_data.grade_value,
         letter_grade=grade_data.letter_grade,
+        credits=grade_data.credits,
         professor_id=user["user_id"],
     )
 
@@ -229,12 +313,14 @@ async def update_grade(
     user=Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ):
-    """Update an existing grade. Only the original professor or admin can update."""
+    """Update an existing grade. Only the original professor or an admin can update."""
     grade = db.query(Grade).filter(Grade.id == grade_id).first()
     if not grade:
         raise HTTPException(status_code=404, detail="Grade not found")
 
-    # Only the professor who created it or an admin can update
+    if user["role"] == "student":
+        raise HTTPException(status_code=403, detail="Students cannot modify grades")
+
     if user["role"] == "professor" and grade.professor_id != user["user_id"]:
         log_audit_event(
             "UNAUTHORIZED_UPDATE_ATTEMPT",
@@ -242,10 +328,13 @@ async def update_grade(
             f"grades/{grade_id}",
             "Professor tried to update another professor's grade",
         )
-        raise HTTPException(status_code=403, detail="Can only update your own grade entries")
+        raise HTTPException(
+            status_code=403, detail="Can only update your own grade entries"
+        )
 
     grade.grade_value = grade_data.grade_value
     grade.letter_grade = grade_data.letter_grade
+    grade.credits = grade_data.credits
     db.commit()
     db.refresh(grade)
 
@@ -257,3 +346,37 @@ async def update_grade(
     )
 
     return grade
+
+
+@app.delete("/api/v1/grades/{grade_id}", status_code=204)
+async def delete_grade(
+    grade_id: int,
+    user=Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+):
+    """Delete a grade entry. Admin only - this is a destructive, auditable action."""
+    if user["role"] != "admin":
+        log_audit_event(
+            "UNAUTHORIZED_DELETE_ATTEMPT",
+            user["user_id"],
+            f"grades/{grade_id}",
+            f"Role {user['role']} tried to delete a grade",
+        )
+        raise HTTPException(
+            status_code=403, detail="Only admins can delete grade entries"
+        )
+
+    grade = db.query(Grade).filter(Grade.id == grade_id).first()
+    if not grade:
+        raise HTTPException(status_code=404, detail="Grade not found")
+
+    db.delete(grade)
+    db.commit()
+
+    log_audit_event(
+        "DELETE",
+        user["user_id"],
+        f"grades/{grade_id}",
+        f"Grade deleted for student {grade.student_id}",
+    )
+    return None

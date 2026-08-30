@@ -1,0 +1,53 @@
+# Dev overlay: lighter resource footprint, verbose logging, single replica
+# where the base default of 2 is overkill for a dev cluster.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: campus
+
+resources:
+  - ../../base
+  - ../../policies
+
+patches:
+  - target:
+      kind: Deployment
+      name: grades-service
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target:
+      kind: Deployment
+      name: payments-service
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target:
+      kind: Deployment
+      name: audit-service
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target:
+      kind: Deployment
+      name: auth-service
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target:
+      kind: HorizontalPodAutoscaler
+    patch: |-
+      - op: replace
+        path: /spec/maxReplicas
+        value: 2
+
+images: []
+
+labels:
+  - includeSelectors: true
+    pairs:
+      environment: dev

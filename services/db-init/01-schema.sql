@@ -71,14 +71,19 @@ CREATE TABLE IF NOT EXISTS login_attempts (
     timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- Audit log for compliance
+-- Audit log for compliance.
+-- Schema must stay in sync with services/audit-service/app/main.py's
+-- AuditLog ORM model. user_id is a free-text VARCHAR (not an FK to users)
+-- because audit events are also written by service accounts and internal
+-- callers who don't have a row in the users table.
 CREATE TABLE IF NOT EXISTS audit_log (
     id SERIAL PRIMARY KEY,
-    user_id INTEGER REFERENCES users(id),
+    user_id VARCHAR(100),
     action VARCHAR(50) NOT NULL,
     resource_type VARCHAR(50) NOT NULL,
     resource_id VARCHAR(100),
     details JSONB,
+    source_service VARCHAR(50) NOT NULL DEFAULT 'unknown',
     ip_address VARCHAR(45),
     timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -94,6 +99,7 @@ CREATE INDEX idx_login_attempts_timestamp ON login_attempts(timestamp);
 CREATE INDEX idx_audit_log_user ON audit_log(user_id);
 CREATE INDEX idx_audit_log_timestamp ON audit_log(timestamp);
 CREATE INDEX idx_audit_log_action ON audit_log(action);
+CREATE INDEX idx_audit_log_source_service ON audit_log(source_service);
 
 -- Row-level security (RLS) for multi-tenant access control
 ALTER TABLE grades ENABLE ROW LEVEL SECURITY;

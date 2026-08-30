@@ -1,0 +1,16 @@
+# Copy this file to terraform.tfvars and fill in real values before running
+# `terraform plan`/`terraform apply`. terraform.tfvars itself is gitignored
+# so you never accidentally commit an environment-specific value (email,
+# owner tag, etc).
+#
+#   cp terraform.tfvars.example terraform.tfvars
+
+aws_region  = "us-west-2"
+environment = "dev"
+owner       = "platform-team"
+
+# Optional: set to receive CloudWatch/SNS alert emails (leave blank to skip
+# the email subscription entirely — the SNS topic and CloudWatch alarms are
+# still created either way, useful if you're wiring in Slack/PagerDuty
+# instead via a separate subscription).
+alert_email = ""

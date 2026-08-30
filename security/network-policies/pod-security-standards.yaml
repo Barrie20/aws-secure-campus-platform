@@ -108,4 +108,4 @@ spec:
         pattern:
           spec:
             containers:
-              - image: "567989778662.dkr.ecr.us-west-2.amazonaws.com/campus/*"
+              - image: "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/campus/*"

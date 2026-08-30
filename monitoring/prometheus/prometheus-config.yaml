@@ -62,6 +62,20 @@ data:
             target_label: __address__
             replacement: '${1}:8002'
 
+      - job_name: 'campus-audit-service'
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names:
+                - campus
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            regex: audit-service
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_ip]
+            target_label: __address__
+            replacement: '${1}:8003'
+
       # Node metrics
       - job_name: 'node-exporter'
         kubernetes_sd_configs:

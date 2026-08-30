@@ -189,3 +189,30 @@ output "cluster_name" {
 output "cluster_certificate_authority" {
   value = aws_eks_cluster.main.certificate_authority[0].data
 }
+
+# --- IRSA: OIDC identity provider for the cluster ---
+# Required so that Kubernetes ServiceAccounts can assume IAM roles (IAM Roles
+# for Service Accounts). Without this, pods have no way to get scoped AWS
+# credentials and services would need long-lived static keys instead.
+data "tls_certificate" "eks" {
+  url = aws_eks_cluster.main.identity[0].oidc[0].issuer
+}
+
+resource "aws_iam_openid_connect_provider" "eks" {
+  client_id_list  = ["sts.amazonaws.com"]
+  thumbprint_list = [data.tls_certificate.eks.certificates[0].sha1_fingerprint]
+  url             = aws_eks_cluster.main.identity[0].oidc[0].issuer
+
+  tags = {
+    Name = "${var.project_name}-${var.environment}-eks-irsa"
+  }
+}
+
+output "oidc_provider_arn" {
+  value = aws_iam_openid_connect_provider.eks.arn
+}
+
+output "oidc_provider_url" {
+  description = "Issuer URL without the https:// prefix, as required by IAM trust policy condition keys"
+  value       = replace(aws_iam_openid_connect_provider.eks.url, "https://", "")
+}

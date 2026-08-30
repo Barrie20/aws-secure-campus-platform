@@ -1,71 +1,83 @@
 """
 Auth Service - Campus Platform
-Handles authentication, JWT token management, and brute-force detection.
+Handles authentication, JWT token management, RBAC token validation, and
+brute-force detection with account lockout.
 """
 
-import os
 import json
-import hashlib
 import logging
-from datetime import datetime, timedelta
+import os
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-import boto3
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, EmailStr
-from sqlalchemy import create_engine, Column, String, DateTime, Integer, Boolean
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker, Session
+from pydantic import BaseModel, EmailStr, field_validator
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from app.database import Base, get_db, get_engine
+from app.models import LoginAttempt, User
+from app.security import (
+    blocklist_token,
+    create_access_token,
+    decode_access_token,
+    is_token_blocked,
+    verify_password,
+)
 
 logging.basicConfig(
-    level=logging.INFO,
-    format='{"timestamp":"%(asctime)s","level":"%(levelname)s","service":"auth-service","message":"%(message)s"}'
+    level=getattr(logging, os.getenv("LOG_LEVEL", "INFO")),
+    format='{"timestamp":"%(asctime)s","level":"%(levelname)s","service":"auth-service","message":"%(message)s"}',
 )
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="Campus Auth Service", version="1.0.0")
-
-Base = declarative_base()
+ALLOWED_ORIGINS = [
+    o.strip()
+    for o in os.getenv("ALLOWED_ORIGINS", "https://campus.example.com").split(",")
+    if o.strip()
+]
 
 MAX_LOGIN_ATTEMPTS = int(os.getenv("MAX_LOGIN_ATTEMPTS", "5"))
 LOCKOUT_DURATION = int(os.getenv("LOCKOUT_DURATION_MINUTES", "15"))
-TOKEN_EXPIRY = int(os.getenv("TOKEN_EXPIRY_MINUTES", "30"))
 
 
-class User(Base):
-    __tablename__ = "users"
-
-    id = Column(Integer, primary_key=True)
-    email = Column(String(255), unique=True, nullable=False, index=True)
-    password_hash = Column(String(255), nullable=False)
-    role = Column(String(50), nullable=False)  # student, professor, admin, finance
-    full_name = Column(String(255), nullable=False)
-    department = Column(String(100))
-    is_active = Column(Boolean, default=True)
-    failed_login_attempts = Column(Integer, default=0)
-    locked_until = Column(DateTime, nullable=True)
-    last_login = Column(DateTime, nullable=True)
-    mfa_enabled = Column(Boolean, default=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Ensure tables exist on startup. In prod, migrations should own this instead."""
+    if os.getenv("ENVIRONMENT", "dev") == "dev":
+        Base.metadata.create_all(bind=get_engine())
+    yield
 
 
-class LoginAttempt(Base):
-    __tablename__ = "login_attempts"
+app = FastAPI(
+    title="Campus Auth Service",
+    version="2.0.0",
+    docs_url="/docs" if os.getenv("ENVIRONMENT") == "dev" else None,
+    redoc_url=None,
+    lifespan=lifespan,
+)
 
-    id = Column(Integer, primary_key=True)
-    email = Column(String(255), nullable=False, index=True)
-    ip_address = Column(String(45), nullable=False)
-    user_agent = Column(String(500))
-    success = Column(Boolean, nullable=False)
-    failure_reason = Column(String(100))
-    timestamp = Column(DateTime, default=datetime.utcnow)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type"],
+)
 
 
-# Request/Response models
+# --- Request/Response models ---
 class LoginRequest(BaseModel):
-    email: str
+    email: EmailStr
     password: str
+
+    @field_validator("password")
+    @classmethod
+    def password_not_empty(cls, v: str) -> str:
+        if not v:
+            raise ValueError("password must not be empty")
+        return v
 
 
 class LoginResponse(BaseModel):
@@ -83,14 +95,34 @@ class TokenValidateResponse(BaseModel):
 
 
 def log_security_event(event_type: str, details: dict):
-    """Log security events for SIEM ingestion."""
+    """Log security events in a structured way for SIEM/CloudWatch ingestion."""
     event = {
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
         "event_type": event_type,
         "service": "auth-service",
         **details,
     }
     logger.warning(f"SECURITY_EVENT: {json.dumps(event)}")
+
+
+def record_login_attempt(
+    db: Session,
+    email: str,
+    ip: str,
+    user_agent: str,
+    success: bool,
+    reason: Optional[str] = None,
+):
+    db.add(
+        LoginAttempt(
+            email=email,
+            ip_address=ip,
+            user_agent=user_agent,
+            success=success,
+            failure_reason=reason,
+        )
+    )
+    db.commit()
 
 
 @app.get("/health")
@@ -99,92 +131,167 @@ async def health():
 
 
 @app.get("/ready")
-async def ready():
-    return {"status": "ready"}
+async def ready(db: Session = Depends(get_db)):
+    try:
+        db.execute(func.now())
+        return {"status": "ready", "database": "connected"}
+    except Exception:
+        raise HTTPException(status_code=503, detail="Database not ready")
 
 
 @app.post("/api/v1/auth/login", response_model=LoginResponse)
-async def login(request: Request, login_data: LoginRequest):
+async def login(
+    request: Request, login_data: LoginRequest, db: Session = Depends(get_db)
+):
     """
-    Authenticate user and return JWT token.
-    Implements brute-force protection with account lockout.
+    Authenticate user and return a JWT token.
+    Implements brute-force protection with account lockout after
+    MAX_LOGIN_ATTEMPTS consecutive failures.
     """
-    client_ip = request.client.host
+    client_ip = request.client.host if request.client else "unknown"
     user_agent = request.headers.get("User-Agent", "unknown")
 
-    # Check if account is locked
-    # In production: query user from DB and check locked_until
-    logger.info(f"Login attempt for {login_data.email} from {client_ip}")
+    user = db.query(User).filter(User.email == login_data.email).first()
 
-    # Simulate brute-force detection
-    # If more than MAX_LOGIN_ATTEMPTS failed attempts in last 15 minutes, block
-    # This would query the login_attempts table
+    # Lockout check - do this before revealing whether the account exists
+    if (
+        user
+        and user.locked_until
+        and user.locked_until > datetime.now(timezone.utc).replace(tzinfo=None)
+    ):
+        log_security_event(
+            "LOGIN_BLOCKED_LOCKED_ACCOUNT",
+            {"email": login_data.email, "ip_address": client_ip},
+        )
+        record_login_attempt(
+            db, login_data.email, client_ip, user_agent, False, "account_locked"
+        )
+        raise HTTPException(
+            status_code=423,
+            detail="Account temporarily locked due to repeated failed logins",
+        )
 
-    # Log the attempt
-    log_security_event("LOGIN_ATTEMPT", {
-        "email": login_data.email,
-        "ip_address": client_ip,
-        "user_agent": user_agent,
-    })
+    if (
+        not user
+        or not user.is_active
+        or not verify_password(login_data.password, user.password_hash)
+    ):
+        if user:
+            user.failed_login_attempts = (user.failed_login_attempts or 0) + 1
+            if user.failed_login_attempts >= MAX_LOGIN_ATTEMPTS:
+                user.locked_until = datetime.now(timezone.utc).replace(
+                    tzinfo=None
+                ) + timedelta(minutes=LOCKOUT_DURATION)
+                log_security_event(
+                    "ACCOUNT_LOCKED",
+                    {
+                        "email": login_data.email,
+                        "ip_address": client_ip,
+                        "attempts": user.failed_login_attempts,
+                    },
+                )
+            db.commit()
 
-    # Validate credentials (simplified - production uses bcrypt)
-    # On failure:
-    # - Increment failed_login_attempts
-    # - If threshold reached, set locked_until
-    # - Log security event
+        log_security_event(
+            "LOGIN_FAILED",
+            {
+                "email": login_data.email,
+                "ip_address": client_ip,
+                "user_agent": user_agent,
+            },
+        )
+        record_login_attempt(
+            db, login_data.email, client_ip, user_agent, False, "invalid_credentials"
+        )
+        raise HTTPException(status_code=401, detail="Invalid email or password")
 
-    # On success:
-    # - Reset failed_login_attempts
-    # - Update last_login
-    # - Generate JWT token
-    # - Log successful auth
+    # Successful login
+    user.failed_login_attempts = 0
+    user.locked_until = None
+    user.last_login = datetime.now(timezone.utc).replace(tzinfo=None)
+    db.commit()
 
-    # Placeholder response
-    return LoginResponse(
-        access_token="jwt_token_here",
-        expires_in=TOKEN_EXPIRY * 60,
-        user_role="student",
+    record_login_attempt(db, login_data.email, client_ip, user_agent, True, None)
+    logger.info(f"Successful login for {login_data.email} from {client_ip}")
+
+    token, expires_in = create_access_token(
+        user_id=str(user.id), email=user.email, role=user.role
     )
+    return LoginResponse(access_token=token, expires_in=expires_in, user_role=user.role)
 
 
 @app.post("/api/v1/auth/validate", response_model=TokenValidateResponse)
 async def validate_token(request: Request):
     """Validate a JWT token - called by other services for auth checks."""
     auth_header = request.headers.get("Authorization")
-    if not auth_header:
+    if not auth_header or not auth_header.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="No token provided")
 
-    # Validate JWT signature and expiry
-    # Return user context for RBAC decisions
+    token = auth_header.split(" ", 1)[1]
+
+    if is_token_blocked(token):
+        raise HTTPException(status_code=401, detail="Token has been revoked")
+
+    payload = decode_access_token(token)
+    if not payload:
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
+
     return TokenValidateResponse(
         valid=True,
-        user_id="user_123",
-        role="student",
-        email="student@campus.edu",
+        user_id=payload["sub"],
+        role=payload["role"],
+        email=payload["email"],
     )
 
 
 @app.post("/api/v1/auth/logout")
 async def logout(request: Request):
-    """Invalidate token by adding to blocklist."""
-    # Add token to Redis blocklist with TTL matching token expiry
+    """Invalidate token by adding it to the Redis blocklist for its remaining TTL."""
+    auth_header = request.headers.get("Authorization")
+    if not auth_header or not auth_header.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="No token provided")
+
+    token = auth_header.split(" ", 1)[1]
+    payload = decode_access_token(token)
+    if payload:
+        remaining = payload["exp"] - int(datetime.now(timezone.utc).timestamp())
+        if remaining > 0:
+            blocklist_token(token, remaining)
+
     logger.info("Token invalidated")
     return {"message": "Logged out successfully"}
 
 
 @app.get("/api/v1/auth/suspicious-activity")
-async def get_suspicious_activity():
+async def get_suspicious_activity(db: Session = Depends(get_db)):
     """
-    Returns recent suspicious login activity.
-    Used by the audit dashboard to show potential unauthorized access.
+    Returns recent suspicious login activity for the audit dashboard:
+    - IPs with 3+ failed attempts in the last hour
+    - Currently locked accounts
     """
-    # Query login_attempts for:
-    # - Multiple failed attempts from same IP
-    # - Login attempts from unusual geolocations
-    # - Attempts outside normal hours
-    # - Attempts with known bad user agents
+    one_hour_ago = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=1)
+
+    failed_by_ip = (
+        db.query(LoginAttempt.ip_address, func.count(LoginAttempt.id).label("attempts"))
+        .filter(LoginAttempt.success.is_(False), LoginAttempt.timestamp >= one_hour_ago)
+        .group_by(LoginAttempt.ip_address)
+        .having(func.count(LoginAttempt.id) >= 3)
+        .all()
+    )
+
+    locked_accounts = (
+        db.query(func.count(User.id))
+        .filter(
+            User.locked_until.isnot(None),
+            User.locked_until > datetime.now(timezone.utc).replace(tzinfo=None),
+        )
+        .scalar()
+    )
+
     return {
-        "suspicious_events": [],
-        "total_blocked_ips": 0,
-        "accounts_locked": 0,
+        "suspicious_events": [
+            {"ip_address": ip, "failed_attempts": count} for ip, count in failed_by_ip
+        ],
+        "total_blocked_ips": len(failed_by_ip),
+        "accounts_locked": locked_accounts or 0,
     }

@@ -10,7 +10,32 @@ variable "db_secret_arn" {
   type = string
 }
 
+variable "oidc_provider_arn" {
+  description = "ARN of the EKS cluster's IAM OIDC provider (from the eks module)"
+  type        = string
+}
+
+variable "oidc_provider_url" {
+  description = "URL of the EKS cluster's IAM OIDC provider, without the https:// prefix (from the eks module)"
+  type        = string
+}
+
+variable "audit_bucket_arn" {
+  description = "ARN of the S3 bucket used for audit log storage"
+  type        = string
+}
+
+variable "payment_sns_topic_arn" {
+  description = "ARN of the SNS topic used for payment notifications"
+  type        = string
+}
+
+data "aws_caller_identity" "current" {}
+data "aws_region" "current" {}
+
 # Service account roles for each microservice (IRSA - IAM Roles for Service Accounts)
+# Uses the cluster's own OIDC provider (module.eks output) instead of a hardcoded
+# account ID / region so this works in any AWS account or region unmodified.
 
 # Grades Service - can read/write to grades table, read secrets
 resource "aws_iam_role" "grades_service" {
@@ -21,12 +46,13 @@ resource "aws_iam_role" "grades_service" {
     Statement = [{
       Effect = "Allow"
       Principal = {
-        Federated = "arn:aws:iam::567989778662:oidc-provider/oidc.eks.us-west-2.amazonaws.com"
+        Federated = var.oidc_provider_arn
       }
       Action = "sts:AssumeRoleWithWebIdentity"
       Condition = {
         StringEquals = {
-          "oidc.eks.us-west-2.amazonaws.com:sub" = "system:serviceaccount:campus:grades-service"
+          "${var.oidc_provider_url}:sub" = "system:serviceaccount:campus:grades-service"
+          "${var.oidc_provider_url}:aud" = "sts.amazonaws.com"
         }
       }
     }]
@@ -54,7 +80,7 @@ resource "aws_iam_role_policy" "grades_service" {
           "logs:CreateLogStream",
           "logs:PutLogEvents"
         ]
-        Resource = "arn:aws:logs:*:*:log-group:/campus/${var.environment}/grades-service*"
+        Resource = "arn:aws:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group:/campus/${var.environment}/grades-service*"
       }
     ]
   })
@@ -69,12 +95,13 @@ resource "aws_iam_role" "payments_service" {
     Statement = [{
       Effect = "Allow"
       Principal = {
-        Federated = "arn:aws:iam::567989778662:oidc-provider/oidc.eks.us-west-2.amazonaws.com"
+        Federated = var.oidc_provider_arn
       }
       Action = "sts:AssumeRoleWithWebIdentity"
       Condition = {
         StringEquals = {
-          "oidc.eks.us-west-2.amazonaws.com:sub" = "system:serviceaccount:campus:payments-service"
+          "${var.oidc_provider_url}:sub" = "system:serviceaccount:campus:payments-service"
+          "${var.oidc_provider_url}:aud" = "sts.amazonaws.com"
         }
       }
     }]
@@ -100,7 +127,7 @@ resource "aws_iam_role_policy" "payments_service" {
         Action = [
           "sns:Publish"
         ]
-        Resource = "arn:aws:sns:*:*:${var.project_name}-payment-notifications"
+        Resource = var.payment_sns_topic_arn
       },
       {
         Effect = "Allow"
@@ -109,7 +136,7 @@ resource "aws_iam_role_policy" "payments_service" {
           "logs:CreateLogStream",
           "logs:PutLogEvents"
         ]
-        Resource = "arn:aws:logs:*:*:log-group:/campus/${var.environment}/payments-service*"
+        Resource = "arn:aws:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group:/campus/${var.environment}/payments-service*"
       }
     ]
   })
@@ -124,12 +151,13 @@ resource "aws_iam_role" "audit_service" {
     Statement = [{
       Effect = "Allow"
       Principal = {
-        Federated = "arn:aws:iam::567989778662:oidc-provider/oidc.eks.us-west-2.amazonaws.com"
+        Federated = var.oidc_provider_arn
       }
       Action = "sts:AssumeRoleWithWebIdentity"
       Condition = {
         StringEquals = {
-          "oidc.eks.us-west-2.amazonaws.com:sub" = "system:serviceaccount:campus:audit-service"
+          "${var.oidc_provider_url}:sub" = "system:serviceaccount:campus:audit-service"
+          "${var.oidc_provider_url}:aud" = "sts.amazonaws.com"
         }
       }
     }]
@@ -149,7 +177,7 @@ resource "aws_iam_role_policy" "audit_service" {
           "s3:PutObject",
           "s3:GetObject"
         ]
-        Resource = "arn:aws:s3:::${var.project_name}-${var.environment}-audit-logs/*"
+        Resource = "${var.audit_bucket_arn}/*"
       },
       {
         Effect = "Allow"
@@ -158,7 +186,7 @@ resource "aws_iam_role_policy" "audit_service" {
           "logs:CreateLogStream",
           "logs:PutLogEvents"
         ]
-        Resource = "arn:aws:logs:*:*:log-group:/campus/${var.environment}/audit-service*"
+        Resource = "arn:aws:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group:/campus/${var.environment}/audit-service*"
       }
     ]
   })
