@@ -16,6 +16,15 @@ with patch("boto3.client"):
 
 client = TestClient(app)
 
+# The app reads INTERNAL_SERVICE_TOKEN into a module-level constant at import
+# time. `os.environ.setdefault` above is a no-op if the CI workflow (or any
+# caller) already exported INTERNAL_SERVICE_TOKEN with a *different* value
+# before this module runs -- setdefault only applies when the var is
+# completely unset. Read the value actually in effect after the app import
+# instead of hardcoding a string, so the header we send always matches what
+# the app is really configured with, in CI and locally alike.
+VALID_INTERNAL_TOKEN = os.environ["INTERNAL_SERVICE_TOKEN"]
+
 
 def override_user(user_id: str, role: str):
     async def _override():
@@ -56,7 +65,7 @@ class TestIngestion:
         response = client.post(
             "/api/v1/audit/events",
             json={"action": "READ", "resource_type": "grades", "source_service": "grades-service"},
-            headers={"X-Internal-Token": "test-internal-token"},
+            headers={"X-Internal-Token": VALID_INTERNAL_TOKEN},
         )
         app.dependency_overrides.clear()
         assert response.status_code == 201
