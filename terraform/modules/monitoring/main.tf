@@ -124,24 +124,29 @@ resource "aws_sns_topic_subscription" "email" {
   endpoint  = var.alert_email
 }
 
-# GuardDuty for threat detection
+# GuardDuty for threat detection. The `datasources` block on the detector
+# resource itself is deprecated in favor of standalone
+# aws_guardduty_detector_feature resources (one per data source), which is
+# also the only way to enable newer detections like Malware Protection and
+# RDS Login Activity monitoring.
 resource "aws_guardduty_detector" "main" {
   enable = true
-
-  datasources {
-    kubernetes {
-      audit_logs {
-        enable = true
-      }
-    }
-    s3_logs {
-      enable = true
-    }
-  }
 
   tags = {
     Name = "${var.project_name}-${var.environment}-guardduty"
   }
+}
+
+resource "aws_guardduty_detector_feature" "eks_audit_logs" {
+  detector_id = aws_guardduty_detector.main.id
+  name        = "EKS_AUDIT_LOGS"
+  status      = "ENABLED"
+}
+
+resource "aws_guardduty_detector_feature" "s3_logs" {
+  detector_id = aws_guardduty_detector.main.id
+  name        = "S3_DATA_EVENTS"
+  status      = "ENABLED"
 }
 
 # CloudTrail for API audit logging

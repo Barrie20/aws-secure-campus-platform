@@ -37,7 +37,7 @@ kubectl top pods -n $NAMESPACE 2>/dev/null || echo "Metrics server not available
 echo ""
 echo "--- Health Endpoint Checks ---"
 
-SERVICES=("grades-service:80" "payments-service:80" "auth-service:80")
+SERVICES=("grades-service:80" "payments-service:80" "auth-service:80" "audit-service:80")
 
 for svc in "${SERVICES[@]}"; do
     name=$(echo $svc | cut -d: -f1)

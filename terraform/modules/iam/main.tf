@@ -80,7 +80,7 @@ resource "aws_iam_role_policy" "grades_service" {
           "logs:CreateLogStream",
           "logs:PutLogEvents"
         ]
-        Resource = "arn:aws:logs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:log-group:/campus/${var.environment}/grades-service*"
+        Resource = "arn:aws:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group:/campus/${var.environment}/grades-service*"
       }
     ]
   })
@@ -136,7 +136,7 @@ resource "aws_iam_role_policy" "payments_service" {
           "logs:CreateLogStream",
           "logs:PutLogEvents"
         ]
-        Resource = "arn:aws:logs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:log-group:/campus/${var.environment}/payments-service*"
+        Resource = "arn:aws:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group:/campus/${var.environment}/payments-service*"
       }
     ]
   })
@@ -186,7 +186,7 @@ resource "aws_iam_role_policy" "audit_service" {
           "logs:CreateLogStream",
           "logs:PutLogEvents"
         ]
-        Resource = "arn:aws:logs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:log-group:/campus/${var.environment}/audit-service*"
+        Resource = "arn:aws:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group:/campus/${var.environment}/audit-service*"
       }
     ]
   })

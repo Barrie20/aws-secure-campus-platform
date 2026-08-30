@@ -92,11 +92,11 @@ module "iam" {
 }
 
 module "monitoring" {
-  source            = "../../modules/monitoring"
-  project_name      = local.project_name
-  environment       = local.environment
-  eks_cluster_name  = module.eks.cluster_name
-  alert_email       = var.alert_email
+  source           = "../../modules/monitoring"
+  project_name     = local.project_name
+  environment      = local.environment
+  eks_cluster_name = module.eks.cluster_name
+  alert_email      = var.alert_email
 }
 
 output "eks_cluster_endpoint" {

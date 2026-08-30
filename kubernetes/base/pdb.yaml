@@ -1,0 +1,48 @@
+# PodDisruptionBudgets: guarantee at least 1 healthy replica of every
+# service stays up during voluntary disruptions (node drains, cluster
+# upgrades, `kubectl evict`). Combined with 2 replicas + anti-affinity-free
+# scheduling this keeps the platform available during routine EKS
+# maintenance without needing a maintenance window.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: auth-service
+  namespace: campus
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: auth-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: grades-service
+  namespace: campus
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: grades-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: payments-service
+  namespace: campus
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: payments-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: audit-service
+  namespace: campus
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: audit-service

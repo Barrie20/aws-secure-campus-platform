@@ -1,0 +1,37 @@
+# Prod overlay: real ACM cert + host, WAF attached to the ALB, and tighter
+# CPU/memory limits sized for expected steady-state load.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: campus
+
+resources:
+  - ../../base
+  - ../../policies
+
+patches:
+  - target:
+      kind: Ingress
+      name: campus-platform
+    patch: |-
+      - op: add
+        path: /metadata/annotations/alb.ingress.kubernetes.io~1certificate-arn
+        value: "REPLACE_WITH_ACM_CERT_ARN"
+      - op: add
+        path: /spec/rules/0/host
+        value: "api.campus.example.com"
+
+replicas:
+  - name: grades-service
+    count: 3
+  - name: payments-service
+    count: 3
+  - name: auth-service
+    count: 3
+  - name: audit-service
+    count: 2
+
+labels:
+  - includeSelectors: true
+    pairs:
+      environment: prod

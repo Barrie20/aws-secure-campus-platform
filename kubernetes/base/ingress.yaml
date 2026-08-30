@@ -1,0 +1,56 @@
+# ALB Ingress (requires the AWS Load Balancer Controller add-on).
+# Terminates TLS at the ALB using an ACM cert, routes by path prefix to the
+# right ClusterIP service, and is the ONLY entry point into the campus
+# namespace from outside the cluster — everything else is blocked by the
+# default-deny-ingress NetworkPolicy plus allow-alb-ingress allowing only
+# traffic from the ingress-nginx/ALB namespace.
+#
+# Set the ACM certificate ARN and hostname via the prod kustomize overlay
+# (kubernetes/overlays/prod) — the base manifest intentionally ships without
+# a real domain/cert so it stays deployable out of the box.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: campus-platform
+  namespace: campus
+  annotations:
+    kubernetes.io/ingress.class: alb
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: '443'
+    alb.ingress.kubernetes.io/healthcheck-path: /health
+    alb.ingress.kubernetes.io/healthcheck-interval-seconds: '15'
+    alb.ingress.kubernetes.io/waf-acl-id: "" # populated by overlay with module.waf.web_acl_arn
+spec:
+  rules:
+    - http:
+        paths:
+          - path: /api/v1/auth
+            pathType: Prefix
+            backend:
+              service:
+                name: auth-service
+                port:
+                  number: 80
+          - path: /api/v1/grades
+            pathType: Prefix
+            backend:
+              service:
+                name: grades-service
+                port:
+                  number: 80
+          - path: /api/v1/payments
+            pathType: Prefix
+            backend:
+              service:
+                name: payments-service
+                port:
+                  number: 80
+          - path: /api/v1/audit
+            pathType: Prefix
+            backend:
+              service:
+                name: audit-service
+                port:
+                  number: 80

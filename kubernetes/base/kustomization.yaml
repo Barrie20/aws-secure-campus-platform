@@ -1,0 +1,31 @@
+# Base kustomization: the full set of namespace-scoped resources common to
+# every environment. Environments customize on top via overlays/{dev,prod}.
+#
+# NOTE: auth-deployment.yaml / grades-deployment.yaml / payments-deployment.yaml /
+# audit-deployment.yaml / pod-security-standards.yaml still contain
+# ${AWS_ACCOUNT_ID} / ${AWS_REGION} placeholders. `kustomize build` does NOT
+# expand shell-style env vars, so this base is meant to be rendered either:
+#   1. via scripts/deploy/render-manifests.sh (envsubst) and then
+#      `kubectl apply -f -`, OR
+#   2. via `kustomize build overlays/<env> | envsubst | kubectl apply -f -`
+# after exporting AWS_ACCOUNT_ID/AWS_REGION.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: campus
+
+resources:
+  - namespace.yaml
+  - auth-deployment.yaml
+  - grades-deployment.yaml
+  - payments-deployment.yaml
+  - audit-deployment.yaml
+  - hpa.yaml
+  - pdb.yaml
+  - ingress.yaml
+
+labels:
+  - includeSelectors: true
+    pairs:
+      app.kubernetes.io/part-of: campus-platform
+      app.kubernetes.io/managed-by: kustomize

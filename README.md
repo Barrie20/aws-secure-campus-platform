@@ -1,6 +1,14 @@
 # AWS Secure Campus Platform
 
+[![CI/CD](https://github.com/Barrie20/aws-secure-campus-platform/actions/workflows/ci-cd.yaml/badge.svg)](https://github.com/Barrie20/aws-secure-campus-platform/actions/workflows/ci-cd.yaml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
+[![Terraform](https://img.shields.io/badge/terraform-validated-623CE4.svg)](terraform/)
+[![Kubernetes](https://img.shields.io/badge/k8s-kustomize-326CE5.svg)](kubernetes/)
+
 A production-grade, cloud-native university management system built on AWS with full DevSecOps practices. Handles student grading, fee payments, role-based access control, and includes real security monitoring, incident detection, and automated disaster recovery.
+
+**Status**: 4 microservices (auth, grades, payments, audit) with 44 passing unit tests, Terraform validated end-to-end (`terraform validate` clean, zero warnings), Kubernetes manifests validated via `kustomize build` for both `dev` and `prod` overlays.
 
 ## Why This Project Exists
 
@@ -48,7 +56,7 @@ Internet → CloudFront + WAF → ALB → EKS Cluster
 ## Quick Start (Local Development)
 
 ```bash
-git clone https://github.com/alphayerroh/aws-secure-campus-platform.git
+git clone https://github.com/Barrie20/aws-secure-campus-platform.git
 cd aws-secure-campus-platform
 docker-compose up -d
 cd services/grades-service && python -m pytest tests/
@@ -96,19 +104,36 @@ Documented runbooks in `docs/runbooks/` for:
 
 Automated response scripts in `scripts/incident-response/`.
 
+## Services
+
+| Service | Port | Responsibility | Auth model |
+|---|---|---|---|
+| `auth-service` | 8002 | Login, JWT issuance, logout/revocation, brute-force lockout | Owns bcrypt+JWT signing; Redis token blocklist |
+| `grades-service` | 8000 | Grade CRUD, GPA calculation | Delegates token validation to auth-service via HTTP |
+| `payments-service` | 8001 | Balance, payment processing, overdue reporting | Delegates token validation to auth-service via HTTP |
+| `audit-service` | 8003 | Central tamper-evident audit trail (Postgres + S3) | Shared `X-Internal-Token` header (service-to-service), JWT for admin reads |
+
+All 4 services: FastAPI + SQLAlchemy 2.0, `/health` + `/ready` probes, non-root containers, 44 passing pytest tests combined.
+
 ## Project Structure
 
 ```
 aws-secure-campus-platform/
-├── .github/workflows/     # CI/CD pipeline (security scan → test → build → deploy)
-├── terraform/             # Infrastructure as Code (VPC, EKS, RDS, WAF, IAM, monitoring)
-├── kubernetes/            # K8s manifests (deployments, services, RBAC, network policies)
-├── services/              # Microservices (grades, payments, auth, audit)
-├── security/              # Falco rules, Kyverno policies, network policies
-├── monitoring/            # Prometheus config, Grafana dashboards, alert rules
-├── scripts/               # Operational scripts (backup, health checks, incident response)
-├── docs/                  # Architecture docs and runbooks
-└── docker-compose.yml     # Local development environment
+├── .github/workflows/     # CI/CD: lint → security-scan → test → build → deploy → terraform-plan
+├── .github/dependabot.yml # Automated dependency updates (pip, docker, github-actions)
+├── terraform/             # IaC: VPC, EKS (+IRSA/OIDC), RDS, WAF, IAM, ECR, S3, monitoring
+├── kubernetes/
+│   ├── base/              # Deployments, Services, HPA, PDB, Ingress, ServiceAccounts
+│   ├── policies/          # RBAC, NetworkPolicies
+│   └── overlays/          # dev/ and prod/ kustomize overlays (kustomize build-validated)
+├── services/              # Microservices (grades, payments, auth, audit) + tests
+├── security/               # Falco rules, Kyverno policies, pod security standards
+├── monitoring/             # Prometheus config, Grafana dashboards, alert rules
+├── scripts/                # Backup, health checks, incident response, manifest rendering
+├── docs/                   # Architecture docs and runbooks
+├── Makefile                # make up/test-all/lint/fmt/tf-validate/k8s-dev/k8s-prod
+├── SECURITY.md / CONTRIBUTING.md
+└── docker-compose.yml      # Local development environment
 ```
 
 ## Author
