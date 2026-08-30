@@ -1,4 +1,5 @@
 """SQLAlchemy ORM models for the Auth Service."""
+
 from datetime import datetime, timezone
 
 from sqlalchemy import Boolean, Column, DateTime, Integer, String

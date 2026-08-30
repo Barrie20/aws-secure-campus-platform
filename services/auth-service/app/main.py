@@ -23,7 +23,6 @@ from app.security import (
     blocklist_token,
     create_access_token,
     decode_access_token,
-    hash_password,
     is_token_blocked,
     verify_password,
 )
@@ -34,7 +33,11 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "https://campus.example.com").split(",") if o.strip()]
+ALLOWED_ORIGINS = [
+    o.strip()
+    for o in os.getenv("ALLOWED_ORIGINS", "https://campus.example.com").split(",")
+    if o.strip()
+]
 
 MAX_LOGIN_ATTEMPTS = int(os.getenv("MAX_LOGIN_ATTEMPTS", "5"))
 LOCKOUT_DURATION = int(os.getenv("LOCKOUT_DURATION_MINUTES", "15"))
@@ -102,8 +105,23 @@ def log_security_event(event_type: str, details: dict):
     logger.warning(f"SECURITY_EVENT: {json.dumps(event)}")
 
 
-def record_login_attempt(db: Session, email: str, ip: str, user_agent: str, success: bool, reason: Optional[str] = None):
-    db.add(LoginAttempt(email=email, ip_address=ip, user_agent=user_agent, success=success, failure_reason=reason))
+def record_login_attempt(
+    db: Session,
+    email: str,
+    ip: str,
+    user_agent: str,
+    success: bool,
+    reason: Optional[str] = None,
+):
+    db.add(
+        LoginAttempt(
+            email=email,
+            ip_address=ip,
+            user_agent=user_agent,
+            success=success,
+            failure_reason=reason,
+        )
+    )
     db.commit()
 
 
@@ -122,7 +140,9 @@ async def ready(db: Session = Depends(get_db)):
 
 
 @app.post("/api/v1/auth/login", response_model=LoginResponse)
-async def login(request: Request, login_data: LoginRequest, db: Session = Depends(get_db)):
+async def login(
+    request: Request, login_data: LoginRequest, db: Session = Depends(get_db)
+):
     """
     Authenticate user and return a JWT token.
     Implements brute-force protection with account lockout after
@@ -134,24 +154,55 @@ async def login(request: Request, login_data: LoginRequest, db: Session = Depend
     user = db.query(User).filter(User.email == login_data.email).first()
 
     # Lockout check - do this before revealing whether the account exists
-    if user and user.locked_until and user.locked_until > datetime.now(timezone.utc).replace(tzinfo=None):
-        log_security_event("LOGIN_BLOCKED_LOCKED_ACCOUNT", {"email": login_data.email, "ip_address": client_ip})
-        record_login_attempt(db, login_data.email, client_ip, user_agent, False, "account_locked")
-        raise HTTPException(status_code=423, detail="Account temporarily locked due to repeated failed logins")
+    if (
+        user
+        and user.locked_until
+        and user.locked_until > datetime.now(timezone.utc).replace(tzinfo=None)
+    ):
+        log_security_event(
+            "LOGIN_BLOCKED_LOCKED_ACCOUNT",
+            {"email": login_data.email, "ip_address": client_ip},
+        )
+        record_login_attempt(
+            db, login_data.email, client_ip, user_agent, False, "account_locked"
+        )
+        raise HTTPException(
+            status_code=423,
+            detail="Account temporarily locked due to repeated failed logins",
+        )
 
-    if not user or not user.is_active or not verify_password(login_data.password, user.password_hash):
+    if (
+        not user
+        or not user.is_active
+        or not verify_password(login_data.password, user.password_hash)
+    ):
         if user:
             user.failed_login_attempts = (user.failed_login_attempts or 0) + 1
             if user.failed_login_attempts >= MAX_LOGIN_ATTEMPTS:
-                user.locked_until = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=LOCKOUT_DURATION)
+                user.locked_until = datetime.now(timezone.utc).replace(
+                    tzinfo=None
+                ) + timedelta(minutes=LOCKOUT_DURATION)
                 log_security_event(
                     "ACCOUNT_LOCKED",
-                    {"email": login_data.email, "ip_address": client_ip, "attempts": user.failed_login_attempts},
+                    {
+                        "email": login_data.email,
+                        "ip_address": client_ip,
+                        "attempts": user.failed_login_attempts,
+                    },
                 )
             db.commit()
 
-        log_security_event("LOGIN_FAILED", {"email": login_data.email, "ip_address": client_ip, "user_agent": user_agent})
-        record_login_attempt(db, login_data.email, client_ip, user_agent, False, "invalid_credentials")
+        log_security_event(
+            "LOGIN_FAILED",
+            {
+                "email": login_data.email,
+                "ip_address": client_ip,
+                "user_agent": user_agent,
+            },
+        )
+        record_login_attempt(
+            db, login_data.email, client_ip, user_agent, False, "invalid_credentials"
+        )
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
     # Successful login
@@ -163,7 +214,9 @@ async def login(request: Request, login_data: LoginRequest, db: Session = Depend
     record_login_attempt(db, login_data.email, client_ip, user_agent, True, None)
     logger.info(f"Successful login for {login_data.email} from {client_ip}")
 
-    token, expires_in = create_access_token(user_id=str(user.id), email=user.email, role=user.role)
+    token, expires_in = create_access_token(
+        user_id=str(user.id), email=user.email, role=user.role
+    )
     return LoginResponse(access_token=token, expires_in=expires_in, user_role=user.role)
 
 
@@ -228,12 +281,17 @@ async def get_suspicious_activity(db: Session = Depends(get_db)):
 
     locked_accounts = (
         db.query(func.count(User.id))
-        .filter(User.locked_until.isnot(None), User.locked_until > datetime.now(timezone.utc).replace(tzinfo=None))
+        .filter(
+            User.locked_until.isnot(None),
+            User.locked_until > datetime.now(timezone.utc).replace(tzinfo=None),
+        )
         .scalar()
     )
 
     return {
-        "suspicious_events": [{"ip_address": ip, "failed_attempts": count} for ip, count in failed_by_ip],
+        "suspicious_events": [
+            {"ip_address": ip, "failed_attempts": count} for ip, count in failed_by_ip
+        ],
         "total_blocked_ips": len(failed_by_ip),
         "accounts_locked": locked_accounts or 0,
     }

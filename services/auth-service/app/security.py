@@ -3,6 +3,7 @@
 Kept isolated from main.py so it's easy to unit test in isolation and so the
 JWT secret handling (Secrets Manager vs local env) lives in one place.
 """
+
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -29,7 +30,9 @@ def get_jwt_secret() -> str:
     """
     secret_arn = os.getenv("JWT_SECRET_ARN")
     if secret_arn:
-        client = boto3.client("secretsmanager", region_name=os.getenv("AWS_REGION", "us-west-2"))
+        client = boto3.client(
+            "secretsmanager", region_name=os.getenv("AWS_REGION", "us-west-2")
+        )
         response = client.get_secret_value(SecretId=secret_arn)
         payload = response["SecretString"]
         try:
@@ -86,11 +89,14 @@ def decode_access_token(token: str) -> Optional[dict]:
 
 # --- Redis-backed token blocklist (used for logout / forced revocation) ---
 
+
 @lru_cache(maxsize=1)
 def get_redis_client() -> "redis.Redis":
     host = os.getenv("REDIS_HOST", "localhost")
     port = int(os.getenv("REDIS_PORT", "6379"))
-    return redis.Redis(host=host, port=port, decode_responses=True, socket_connect_timeout=2)
+    return redis.Redis(
+        host=host, port=port, decode_responses=True, socket_connect_timeout=2
+    )
 
 
 def blocklist_token(token: str, ttl_seconds: int) -> None:

@@ -31,7 +31,11 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "https://campus.example.com").split(",") if o.strip()]
+ALLOWED_ORIGINS = [
+    o.strip()
+    for o in os.getenv("ALLOWED_ORIGINS", "https://campus.example.com").split(",")
+    if o.strip()
+]
 
 # Internal-only endpoint: other campus services call this to submit audit
 # events. Protected by a shared-secret header rather than end-user JWTs,
@@ -115,17 +119,19 @@ def archive_to_s3(event: AuditLog):
         client.put_object(
             Bucket=bucket,
             Key=key,
-            Body=json.dumps({
-                "id": event.id,
-                "user_id": event.user_id,
-                "action": event.action,
-                "resource_type": event.resource_type,
-                "resource_id": event.resource_id,
-                "details": event.details,
-                "source_service": event.source_service,
-                "ip_address": event.ip_address,
-                "timestamp": event.timestamp.isoformat(),
-            }).encode("utf-8"),
+            Body=json.dumps(
+                {
+                    "id": event.id,
+                    "user_id": event.user_id,
+                    "action": event.action,
+                    "resource_type": event.resource_type,
+                    "resource_id": event.resource_id,
+                    "details": event.details,
+                    "source_service": event.source_service,
+                    "ip_address": event.ip_address,
+                    "timestamp": event.timestamp.isoformat(),
+                }
+            ).encode("utf-8"),
             ContentType="application/json",
         )
     except Exception as exc:  # noqa: BLE001
@@ -138,17 +144,24 @@ async def get_current_user(request: Request):
     try:
         result = validate_token(auth_header)
     except AuthServiceUnavailable:
-        raise HTTPException(status_code=503, detail="Authentication service unavailable")
+        raise HTTPException(
+            status_code=503, detail="Authentication service unavailable"
+        )
 
     if not result.get("valid"):
-        raise HTTPException(status_code=result.get("status_code", 401), detail=result.get("detail", "Unauthorized"))
+        raise HTTPException(
+            status_code=result.get("status_code", 401),
+            detail=result.get("detail", "Unauthorized"),
+        )
 
     return {"user_id": result["user_id"], "role": result["role"]}
 
 
 def require_admin(user: dict):
     if user["role"] not in ("admin",):
-        raise HTTPException(status_code=403, detail="Audit log access is restricted to admins")
+        raise HTTPException(
+            status_code=403, detail="Audit log access is restricted to admins"
+        )
 
 
 @app.get("/health")
@@ -178,7 +191,9 @@ async def ingest_event(
     """
     provided_token = request.headers.get("X-Internal-Token", "")
     if not INTERNAL_SERVICE_TOKEN or provided_token != INTERNAL_SERVICE_TOKEN:
-        logger.warning(f"Rejected audit event ingestion with invalid internal token from {request.client.host if request.client else 'unknown'}")
+        logger.warning(
+            f"Rejected audit event ingestion with invalid internal token from {request.client.host if request.client else 'unknown'}"
+        )
         raise HTTPException(status_code=401, detail="Invalid internal service token")
 
     entry = AuditLog(
@@ -240,7 +255,10 @@ async def get_summary(
         .all()
     )
 
-    total_events = db.query(func.count(AuditLog.id)).filter(AuditLog.timestamp >= since).scalar() or 0
+    total_events = (
+        db.query(func.count(AuditLog.id)).filter(AuditLog.timestamp >= since).scalar()
+        or 0
+    )
 
     return {
         "window_hours": hours,

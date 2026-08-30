@@ -30,7 +30,11 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "https://campus.example.com").split(",") if o.strip()]
+ALLOWED_ORIGINS = [
+    o.strip()
+    for o in os.getenv("ALLOWED_ORIGINS", "https://campus.example.com").split(",")
+    if o.strip()
+]
 
 
 @asynccontextmanager
@@ -128,18 +132,29 @@ async def get_current_user(request: Request):
         result = validate_token(auth_header)
     except AuthServiceUnavailable:
         logger.error("auth-service unreachable while validating token")
-        raise HTTPException(status_code=503, detail="Authentication service unavailable")
+        raise HTTPException(
+            status_code=503, detail="Authentication service unavailable"
+        )
 
     if not result.get("valid"):
         logger.warning(f"Unauthorized access attempt from {client_ip}")
-        raise HTTPException(status_code=result.get("status_code", 401), detail=result.get("detail", "Unauthorized"))
+        raise HTTPException(
+            status_code=result.get("status_code", 401),
+            detail=result.get("detail", "Unauthorized"),
+        )
 
-    return {"user_id": result["user_id"], "role": result["role"], "email": result.get("email")}
+    return {
+        "user_id": result["user_id"],
+        "role": result["role"],
+        "email": result.get("email"),
+    }
 
 
 def require_roles(user: dict, allowed: set[str]):
     if user["role"] not in allowed:
-        raise HTTPException(status_code=403, detail=f"Requires one of roles: {sorted(allowed)}")
+        raise HTTPException(
+            status_code=403, detail=f"Requires one of roles: {sorted(allowed)}"
+        )
 
 
 def log_audit_event(action: str, user_id: str, resource: str, details: str):
@@ -154,27 +169,35 @@ def log_audit_event(action: str, user_id: str, resource: str, details: str):
     logger.info(f"AUDIT: {json.dumps(audit_entry)}")
 
 
-def send_payment_notification(student_id: str, amount: float, status: str, transaction_id: str):
+def send_payment_notification(
+    student_id: str, amount: float, status: str, transaction_id: str
+):
     """Send payment notification via SNS. No-ops with a log line locally."""
     sns_topic = os.getenv("PAYMENT_SNS_TOPIC")
     if not sns_topic:
-        logger.info(f"[LOCAL] Payment notification: {student_id} - ${amount} - {status} ({transaction_id})")
+        logger.info(
+            f"[LOCAL] Payment notification: {student_id} - ${amount} - {status} ({transaction_id})"
+        )
         return
 
     try:
         client = boto3.client("sns", region_name=os.getenv("AWS_REGION", "us-west-2"))
         client.publish(
             TopicArn=sns_topic,
-            Message=json.dumps({
-                "student_id": student_id,
-                "amount": amount,
-                "status": status,
-                "transaction_id": transaction_id,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-            }),
+            Message=json.dumps(
+                {
+                    "student_id": student_id,
+                    "amount": amount,
+                    "status": status,
+                    "transaction_id": transaction_id,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                }
+            ),
             Subject=f"Payment {status} - ${amount}",
         )
-    except Exception as exc:  # noqa: BLE001 - notification failure must not fail the payment
+    except (
+        Exception
+    ) as exc:  # noqa: BLE001 - notification failure must not fail the payment
         logger.error(f"Failed to publish payment notification: {exc}")
 
 
@@ -203,20 +226,29 @@ async def get_student_balance(
     Students can only view their own balance; finance staff/admins can view any.
     """
     if user["role"] == "student" and user["user_id"] != student_id:
-        log_audit_event("UNAUTHORIZED_ACCESS_ATTEMPT", user["user_id"], f"payments/balance/{student_id}",
-                         "Student tried to view another student's balance")
+        log_audit_event(
+            "UNAUTHORIZED_ACCESS_ATTEMPT",
+            user["user_id"],
+            f"payments/balance/{student_id}",
+            "Student tried to view another student's balance",
+        )
         raise HTTPException(status_code=403, detail="Access denied")
 
     rows = (
         db.query(Payment.fee_type, func.sum(Payment.amount).label("paid"))
-        .filter(Payment.student_id == student_id, Payment.status == PaymentStatus.COMPLETED.value)
+        .filter(
+            Payment.student_id == student_id,
+            Payment.status == PaymentStatus.COMPLETED.value,
+        )
         .group_by(Payment.fee_type)
         .all()
     )
     paid_by_type = {fee_type: float(paid) for fee_type, paid in rows}
     total_paid = sum(paid_by_type.values())
 
-    log_audit_event("READ", user["user_id"], f"payments/balance/{student_id}", "Balance inquiry")
+    log_audit_event(
+        "READ", user["user_id"], f"payments/balance/{student_id}", "Balance inquiry"
+    )
 
     # NOTE: total_due comes from the fee_schedule table in a full implementation.
     # Kept as a simple sum of amounts paid per type here to avoid depending on
@@ -241,9 +273,15 @@ async def process_payment(
     staff/admins may record a payment on behalf of any student.
     """
     if user["role"] == "student" and user["user_id"] != payment.student_id:
-        log_audit_event("UNAUTHORIZED_WRITE_ATTEMPT", user["user_id"], "payments",
-                         "Student tried to pay on behalf of another student")
-        raise HTTPException(status_code=403, detail="Students can only make payments for themselves")
+        log_audit_event(
+            "UNAUTHORIZED_WRITE_ATTEMPT",
+            user["user_id"],
+            "payments",
+            "Student tried to pay on behalf of another student",
+        )
+        raise HTTPException(
+            status_code=403, detail="Students can only make payments for themselves"
+        )
 
     transaction_id = f"TXN-{uuid.uuid4().hex[:12].upper()}"
 
@@ -262,9 +300,15 @@ async def process_payment(
     db.commit()
     db.refresh(new_payment)
 
-    log_audit_event("CREATE", user["user_id"], f"payments/{new_payment.id}",
-                     f"Payment of ${payment.amount} ({payment.fee_type.value}) recorded for {payment.student_id}")
-    send_payment_notification(payment.student_id, payment.amount, "completed", transaction_id)
+    log_audit_event(
+        "CREATE",
+        user["user_id"],
+        f"payments/{new_payment.id}",
+        f"Payment of ${payment.amount} ({payment.fee_type.value}) recorded for {payment.student_id}",
+    )
+    send_payment_notification(
+        payment.student_id, payment.amount, "completed", transaction_id
+    )
 
     return new_payment
 
@@ -288,7 +332,12 @@ async def get_payment_history(
         query = query.filter(Payment.status == status.value)
 
     payments = query.order_by(Payment.created_at.desc()).all()
-    log_audit_event("READ", user["user_id"], f"payments/history/{student_id}", f"Retrieved {len(payments)} payments")
+    log_audit_event(
+        "READ",
+        user["user_id"],
+        f"payments/history/{student_id}",
+        f"Retrieved {len(payments)} payments",
+    )
 
     return {
         "payments": [PaymentResponse.model_validate(p).model_dump() for p in payments],
@@ -304,12 +353,21 @@ async def get_overdue_payments(
     """Get all pending/overdue payments. Finance staff and admins only."""
     require_roles(user, {"finance", "admin"})
 
-    pending = db.query(Payment).filter(Payment.status == PaymentStatus.PENDING.value).all()
+    pending = (
+        db.query(Payment).filter(Payment.status == PaymentStatus.PENDING.value).all()
+    )
     total_outstanding = sum(float(p.amount) for p in pending)
 
-    log_audit_event("READ", user["user_id"], "payments/overdue", f"Retrieved {len(pending)} overdue accounts")
+    log_audit_event(
+        "READ",
+        user["user_id"],
+        "payments/overdue",
+        f"Retrieved {len(pending)} overdue accounts",
+    )
 
     return {
-        "overdue_accounts": [PaymentResponse.model_validate(p).model_dump() for p in pending],
+        "overdue_accounts": [
+            PaymentResponse.model_validate(p).model_dump() for p in pending
+        ],
         "total_outstanding": total_outstanding,
     }

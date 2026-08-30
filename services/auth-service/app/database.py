@@ -5,6 +5,7 @@ Credentials are pulled from AWS Secrets Manager in any deployed environment
 docker-compose development, so nothing sensitive needs to be hardcoded or
 committed to the repo.
 """
+
 import json
 import os
 from functools import lru_cache
@@ -29,7 +30,9 @@ def get_db_credentials() -> dict:
             "password": os.getenv("DB_PASSWORD", "localdev123"),
         }
 
-    client = boto3.client("secretsmanager", region_name=os.getenv("AWS_REGION", "us-west-2"))
+    client = boto3.client(
+        "secretsmanager", region_name=os.getenv("AWS_REGION", "us-west-2")
+    )
     response = client.get_secret_value(SecretId=secret_arn)
     return json.loads(response["SecretString"])
 

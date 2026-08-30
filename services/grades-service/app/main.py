@@ -27,7 +27,11 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "https://campus.example.com").split(",") if o.strip()]
+ALLOWED_ORIGINS = [
+    o.strip()
+    for o in os.getenv("ALLOWED_ORIGINS", "https://campus.example.com").split(",")
+    if o.strip()
+]
 
 
 @asynccontextmanager
@@ -70,7 +74,20 @@ class Grade(Base):
 
 
 # --- Pydantic models ---
-VALID_LETTER_GRADES = {"A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D+", "D", "D-", "F"}
+VALID_LETTER_GRADES = {
+    "A",
+    "A-",
+    "B+",
+    "B",
+    "B-",
+    "C+",
+    "C",
+    "C-",
+    "D+",
+    "D",
+    "D-",
+    "F",
+}
 
 
 class GradeCreate(BaseModel):
@@ -85,7 +102,9 @@ class GradeCreate(BaseModel):
     @classmethod
     def letter_grade_valid(cls, v: str) -> str:
         if v not in VALID_LETTER_GRADES:
-            raise ValueError(f"letter_grade must be one of {sorted(VALID_LETTER_GRADES)}")
+            raise ValueError(
+                f"letter_grade must be one of {sorted(VALID_LETTER_GRADES)}"
+            )
         return v
 
 
@@ -120,13 +139,22 @@ async def get_current_user(request: Request):
         result = validate_token(auth_header)
     except AuthServiceUnavailable:
         logger.error("auth-service unreachable while validating token")
-        raise HTTPException(status_code=503, detail="Authentication service unavailable")
+        raise HTTPException(
+            status_code=503, detail="Authentication service unavailable"
+        )
 
     if not result.get("valid"):
         logger.warning(f"Unauthorized access attempt from {client_ip}")
-        raise HTTPException(status_code=result.get("status_code", 401), detail=result.get("detail", "Unauthorized"))
+        raise HTTPException(
+            status_code=result.get("status_code", 401),
+            detail=result.get("detail", "Unauthorized"),
+        )
 
-    return {"user_id": result["user_id"], "role": result["role"], "email": result.get("email")}
+    return {
+        "user_id": result["user_id"],
+        "role": result["role"],
+        "email": result.get("email"),
+    }
 
 
 def log_audit_event(action: str, user_id: str, resource: str, details: str):
@@ -144,8 +172,18 @@ def log_audit_event(action: str, user_id: str, resource: str, details: str):
 
 
 GRADE_POINTS = {
-    "A": 4.0, "A-": 3.7, "B+": 3.3, "B": 3.0, "B-": 2.7,
-    "C+": 2.3, "C": 2.0, "C-": 1.7, "D+": 1.3, "D": 1.0, "D-": 0.7, "F": 0.0,
+    "A": 4.0,
+    "A-": 3.7,
+    "B+": 3.3,
+    "B": 3.0,
+    "B-": 2.7,
+    "C+": 2.3,
+    "C": 2.0,
+    "C-": 1.7,
+    "D+": 1.3,
+    "D": 1.0,
+    "D-": 0.7,
+    "F": 0.0,
 }
 
 
@@ -187,7 +225,12 @@ async def get_student_grades(
         query = query.filter(Grade.semester == semester)
 
     grades = query.order_by(Grade.created_at.desc()).all()
-    log_audit_event("READ", user["user_id"], f"grades/{student_id}", f"Retrieved {len(grades)} grades")
+    log_audit_event(
+        "READ",
+        user["user_id"],
+        f"grades/{student_id}",
+        f"Retrieved {len(grades)} grades",
+    )
     return grades
 
 
@@ -203,13 +246,22 @@ async def get_student_gpa(
 
     grades = db.query(Grade).filter(Grade.student_id == student_id).all()
     if not grades:
-        return GPAResponse(student_id=student_id, gpa=0.0, total_credits=0, course_count=0)
+        return GPAResponse(
+            student_id=student_id, gpa=0.0, total_credits=0, course_count=0
+        )
 
-    total_points = sum(GRADE_POINTS.get(g.letter_grade, g.grade_value) * g.credits for g in grades)
+    total_points = sum(
+        GRADE_POINTS.get(g.letter_grade, g.grade_value) * g.credits for g in grades
+    )
     total_credits = sum(g.credits for g in grades)
     gpa = round(total_points / total_credits, 2) if total_credits else 0.0
 
-    return GPAResponse(student_id=student_id, gpa=gpa, total_credits=total_credits, course_count=len(grades))
+    return GPAResponse(
+        student_id=student_id,
+        gpa=gpa,
+        total_credits=total_credits,
+        course_count=len(grades),
+    )
 
 
 @app.post("/api/v1/grades", response_model=GradeResponse, status_code=201)
@@ -226,7 +278,9 @@ async def create_grade(
             "grades",
             f"Role {user['role']} tried to create grade",
         )
-        raise HTTPException(status_code=403, detail="Only professors and admins can assign grades")
+        raise HTTPException(
+            status_code=403, detail="Only professors and admins can assign grades"
+        )
 
     new_grade = Grade(
         student_id=grade_data.student_id,
@@ -274,7 +328,9 @@ async def update_grade(
             f"grades/{grade_id}",
             "Professor tried to update another professor's grade",
         )
-        raise HTTPException(status_code=403, detail="Can only update your own grade entries")
+        raise HTTPException(
+            status_code=403, detail="Can only update your own grade entries"
+        )
 
     grade.grade_value = grade_data.grade_value
     grade.letter_grade = grade_data.letter_grade
@@ -306,7 +362,9 @@ async def delete_grade(
             f"grades/{grade_id}",
             f"Role {user['role']} tried to delete a grade",
         )
-        raise HTTPException(status_code=403, detail="Only admins can delete grade entries")
+        raise HTTPException(
+            status_code=403, detail="Only admins can delete grade entries"
+        )
 
     grade = db.query(Grade).filter(Grade.id == grade_id).first()
     if not grade:
@@ -315,5 +373,10 @@ async def delete_grade(
     db.delete(grade)
     db.commit()
 
-    log_audit_event("DELETE", user["user_id"], f"grades/{grade_id}", f"Grade deleted for student {grade.student_id}")
+    log_audit_event(
+        "DELETE",
+        user["user_id"],
+        f"grades/{grade_id}",
+        f"Grade deleted for student {grade.student_id}",
+    )
     return None

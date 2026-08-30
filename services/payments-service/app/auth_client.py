@@ -6,6 +6,7 @@ boundary narrow (only one service can mint or truly verify tokens) at the
 cost of one extra internal network hop per request, which is an acceptable
 trade-off inside the cluster's private network.
 """
+
 import os
 from typing import Optional
 
@@ -27,7 +28,11 @@ def validate_token(authorization_header: Optional[str]) -> dict:
     caller inspect the response for 401s.
     """
     if not authorization_header:
-        return {"valid": False, "status_code": 401, "detail": "Missing or invalid token"}
+        return {
+            "valid": False,
+            "status_code": 401,
+            "detail": "Missing or invalid token",
+        }
 
     try:
         with httpx.Client(timeout=AUTH_TIMEOUT_SECONDS) as client:
